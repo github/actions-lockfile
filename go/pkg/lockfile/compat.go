@@ -268,7 +268,8 @@ var allowedActionKeysV002 = map[string]struct{}{
 var requiredActionKeysV002 = []string{"ref", "commit", "owner_id", "repo_id"}
 
 // migrateV001Actions walks the YAML node tree for a v0.0.1 lockfile and
-// populates Action.Ref from the tag/branch fields using BestRef.
+// populates Action.Ref so each entry satisfies the current entry-ref contract
+// against its canonical key; see migratedV001Ref.
 func migrateV001Actions(f *File) {
 	root := docMapping(f.node)
 	if root == nil {
@@ -285,41 +286,48 @@ func migrateV001Actions(f *File) {
 			continue
 		}
 
-		var tag, branch string
-		for j := 0; j+1 < len(actionNode.Content); j += 2 {
-			k := actionNode.Content[j]
-			v := actionNode.Content[j+1]
-			switch k.Value {
-			case "tag":
-				tag = v.Value
-			case "branch":
-				branch = v.Value
-			}
-		}
-
-		ref := BestRef(tag, branch)
-		if ref == "" {
-			// Fall back to extracting ref from the pin key.
-			if pin, ok := parsePinV001(pinKey.Value); ok {
-				if n, isName := pin.Ref.Name(); isName {
-					ref = n.String()
-				}
-			}
-		}
-
 		key := pinKey.Value
-		if a, ok := f.Dependencies[key]; ok {
-			if a.Ref.IsZero() {
-				// A ref that is not a valid tag/branch name (for example a
-				// SHA-only legacy key) stays zero; rejectLegacyUnresolvedRefs
-				// reports it for in-scope entries.
-				if n, err := ParseRefName(ref); err == nil {
-					a.Ref = n
-					f.Dependencies[key] = a
-				}
-			}
+		a, ok := f.Dependencies[key]
+		if !ok || !a.Ref.IsZero() {
+			continue
+		}
+		// A ref that is not a valid tag/branch name (for example a SHA-only
+		// legacy key) stays zero; rejectLegacyUnresolvedRefs reports it for
+		// in-scope entries.
+		if n, ok := migratedV001Ref(pinKey.Value, actionNode); ok {
+			a.Ref = n
+			f.Dependencies[key] = a
 		}
 	}
+}
+
+// migratedV001Ref picks the ref for a v0.0.1 entry so that it satisfies
+// ValidateEntryRef against the canonical key. A name key is authoritative:
+// the canonical key keeps that name, so the entry ref must equal it. A commit
+// key records the tag or branch the commit was found on; the tag wins, and an
+// invalid tag falls through to the branch.
+func migratedV001Ref(pinKey string, action *yaml.Node) (RefName, bool) {
+	pin, pinOK := parsePinV001(pinKey)
+	if pinOK {
+		if n, isName := pin.Ref.Name(); isName {
+			return n, true
+		}
+	}
+	var tag, branch string
+	for j := 0; j+1 < len(action.Content); j += 2 {
+		switch action.Content[j].Value {
+		case "tag":
+			tag, _ = scalarString(action.Content[j+1])
+		case "branch":
+			branch, _ = scalarString(action.Content[j+1])
+		}
+	}
+	for _, candidate := range []string{tag, branch} {
+		if n, err := ParseRefName(candidate); err == nil {
+			return n, true
+		}
+	}
+	return RefName{}, false
 }
 
 // rejectLegacyUnresolvedRefs reports in-scope v0.0.1 entries whose migrated
@@ -347,7 +355,7 @@ func rejectLegacyUnresolvedRefs(f *File, paths []string) *ParseError {
 				Line:   pinKey.Line,
 				Column: pinKey.Column,
 				Msg:    fmt.Sprintf("dependency %q: %v", pinKey.Value, ErrRefNeedsRelock),
-				err:    ErrRefNeedsRelock,
+				err:    &RefError{Input: pinKey.Value, Err: ErrRefNeedsRelock},
 			}
 		}
 	}

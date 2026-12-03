@@ -147,9 +147,10 @@ hostname or a lowercase GHE tenant hostname such as `octocorp.ghe.com`.
 The parser also reads the dotcom-only v0.0.1 and v0.0.2 lockfiles, defaulting
 every dependency's `hostname` to `github.com` in memory. v0.0.1 `tag`/`branch`
 fields and `:algo-hex` suffixed pin keys are also normalized to the v0.0.3
-`File` struct. A v0.0.1 entry with no valid tag or branch name to use as its
-`ref` (for example, a SHA-keyed entry with neither field) fails with
-`ErrRefNeedsRelock`; delete the entry and lock the dependency again. Parsing does not rewrite the source lockfile. Use
+`File` struct. A v0.0.1 entry keyed by a tag or branch name takes that name
+as its `ref`. A SHA-keyed entry takes its `tag`, or its `branch` when the tag
+is not a valid name. A SHA-keyed entry with neither fails with a `*RefError`
+wrapping `ErrRefNeedsRelock`; delete the entry and lock the dependency again. Parsing does not rewrite the source lockfile. Use
 `ParseWithPolicy` with a `VersionPolicy` to control which versions are accepted.
 
 ## Compatibility and stability

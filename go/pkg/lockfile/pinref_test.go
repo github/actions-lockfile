@@ -245,6 +245,9 @@ func TestParse_V001SHAOnlyKeyNeedsRelock(t *testing.T) {
 	_, err := Parse([]byte(y))
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrRefNeedsRelock)
+	var re *RefError
+	require.True(t, errors.As(err, &re))
+	assert.Equal(t, "actions/checkout@"+sha+":sha1-"+sha, re.Input)
 
 	withTag := strings.Replace(y, "    commit:", "    tag: v4\n    commit:", 1)
 	f, err := Parse([]byte(withTag))
@@ -254,6 +257,21 @@ func TestParse_V001SHAOnlyKeyNeedsRelock(t *testing.T) {
 	badTag := strings.Replace(y, "    commit:", "    tag: v4~1\n    commit:", 1)
 	_, err = Parse([]byte(badTag))
 	assert.ErrorIs(t, err, ErrRefNeedsRelock)
+
+	badTagGoodBranch := strings.Replace(y, "    commit:", "    tag: refs/tags/v4\n    branch: main\n    commit:", 1)
+	f, err = Parse([]byte(badTagGoodBranch))
+	require.NoError(t, err)
+	assert.Equal(t, "main", f.Dependencies["actions/checkout@"+sha].Ref.String())
+}
+
+func TestParse_V001NameKeyRefMatchesKey(t *testing.T) {
+	const sha = "11bd71901bbe5b1630ceea73d27597364c9af683"
+	y := "version: v0.0.1\n" +
+		"dependencies:\n" +
+		"  actions/checkout@v4:sha1-" + sha + ":\n    tag: v5\n    branch: main\n    commit: sha1-" + sha + "\n    owner_id: 1\n    repo_id: 1\n"
+	f, err := Parse([]byte(y))
+	require.NoError(t, err)
+	assert.Equal(t, "v4", f.Dependencies["actions/checkout@v4"].Ref.String())
 }
 
 func TestRefName_YAMLRoundTrip(t *testing.T) {

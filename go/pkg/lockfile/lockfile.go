@@ -480,6 +480,16 @@ func rejectInvalidEntryRef(pinKey, action *yaml.Node) *ParseError {
 	return nil
 }
 
+// scalarString decodes n the way Action fields decode it, resolving aliases,
+// tags such as !!binary, and null (to ""). Node.Value is the raw token text.
+func scalarString(n *yaml.Node) (string, bool) {
+	var s string
+	if err := n.Decode(&s); err != nil {
+		return "", false
+	}
+	return s, true
+}
+
 // rejectFullSHACommitMismatch returns a ParseError when the pin key's ref is a
 // full commit SHA and the body's commit: field encodes a different digest.
 // Full-SHA refs are immutable, so the commit must agree with the ref.
