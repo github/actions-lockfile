@@ -84,7 +84,7 @@ type usesRef struct {
 func splitUsesRef(uses string) (*usesRef, error) {
 	uses = strings.TrimSpace(uses)
 
-	if uses == "" || containsControlChars(uses) {
+	if uses == "" {
 		return nil, nil
 	}
 	if strings.HasPrefix(uses, "./") {
@@ -206,15 +206,6 @@ func isValidSegment(s string) bool {
 		}
 	}
 	return true
-}
-
-func containsControlChars(s string) bool {
-	for _, c := range s {
-		if c <= 0x1F || c == 0x7F {
-			return true
-		}
-	}
-	return false
 }
 
 func isYAMLFile(path string) bool {

@@ -335,6 +335,7 @@ func TestParseActionRef_InvalidRef(t *testing.T) {
 		"actions/checkout@v4:x",
 		"actions/checkout@",
 		"actions/cache/save@-x",
+		"actions/checkout@ma\tin",
 	} {
 		a, err := ParseActionRef(in)
 		assert.Nilf(t, a, "%q", in)
@@ -355,6 +356,10 @@ func TestParseReusableWorkflowRef_InvalidRef(t *testing.T) {
 	require.NotNil(t, r)
 
 	r, err = ParseReusableWorkflowRef("o/r/.github/workflows/ci.yml@main~1")
+	assert.Nil(t, r)
+	assert.ErrorIs(t, err, ErrRefInvalidName)
+
+	r, err = ParseReusableWorkflowRef("o/r/.github/workflows/ci.yml@ma\tin")
 	assert.Nil(t, r)
 	assert.ErrorIs(t, err, ErrRefInvalidName)
 
