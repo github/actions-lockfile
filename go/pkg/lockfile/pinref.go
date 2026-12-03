@@ -218,7 +218,11 @@ func (r PinRef) String() string {
 // key ref. The entry ref must be a valid [RefName]; when the key ref is a
 // name, the two must be identical. When the key ref is a commit, the entry ref
 // records the tag or branch the commit was found on and may be any valid name.
+// A zero key fails with [ErrRefEmpty].
 func ValidateEntryRef(key PinRef, entry string) (RefName, error) {
+	if key.IsZero() {
+		return RefName{}, &RefError{Input: key.String(), Err: ErrRefEmpty}
+	}
 	n, err := ParseRefName(entry)
 	if err != nil {
 		return RefName{}, err

@@ -157,6 +157,11 @@ func TestValidateEntryRef(t *testing.T) {
 	assert.ErrorIs(t, err, ErrRefEmpty)
 	_, err = ValidateEntryRef(shaKey, "v6.1.0~1")
 	assert.ErrorIs(t, err, ErrRefInvalidName)
+
+	_, err = ValidateEntryRef(PinRef{}, "main")
+	var re *RefError
+	assert.True(t, errors.As(err, &re))
+	assert.ErrorIs(t, err, ErrRefEmpty, "a zero key ref is invalid")
 }
 
 func lockWithEntry(key, ref string) string {
