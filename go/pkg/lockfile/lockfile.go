@@ -468,7 +468,15 @@ func rejectInvalidEntryRef(pinKey, action *yaml.Node) *ParseError {
 		if key.Value != "ref" {
 			continue
 		}
-		if _, err := ValidateEntryRef(pin.Ref, val.Value); err != nil {
+		ref, ok := scalarString(val)
+		if !ok {
+			return &ParseError{
+				Line:   val.Line,
+				Column: val.Column,
+				Msg:    fmt.Sprintf("action body ref for dependency %q must be a string", pinKey.Value),
+			}
+		}
+		if _, err := ValidateEntryRef(pin.Ref, ref); err != nil {
 			return &ParseError{
 				Line:   val.Line,
 				Column: val.Column,

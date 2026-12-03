@@ -274,6 +274,39 @@ func TestParse_V001NameKeyRefMatchesKey(t *testing.T) {
 	assert.Equal(t, "v4", f.Dependencies["actions/checkout@v4"].Ref.String())
 }
 
+func TestParse_EntryRefValidatesDecodedValue(t *testing.T) {
+	const sha = "11bd71901bbe5b1630ceea73d27597364c9af683"
+	shaKey := "actions/checkout@" + sha
+	tests := []struct {
+		name string
+		yaml string
+		want error
+	}{
+		{"null", lockWithEntry(shaKey, "null"), ErrRefEmpty},
+		{"binary", lockWithEntry(shaKey, "!!binary bWFpbn4x"), ErrRefInvalidName},
+		{"alias to mismatched name", "version: v0.0.3\n" +
+			"workflows:\n  .github/workflows/ci.yml:\n    - actions/checkout@v4\n    - actions/cache@v5\n" +
+			"dependencies:\n" +
+			"  actions/cache@v5:\n    ref: &v4 v5\n    commit: sha1-" + sha + "\n    owner_id: 2\n    repo_id: 2\n" +
+			"  actions/checkout@v4:\n    ref: *v4\n    commit: sha1-" + sha + "\n    owner_id: 1\n    repo_id: 1\n", ErrRefMismatch},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Parse([]byte(tt.yaml))
+			assert.ErrorIs(t, err, tt.want)
+		})
+	}
+
+	alias := "version: v0.0.3\n" +
+		"workflows:\n  .github/workflows/ci.yml:\n    - actions/checkout@v4\n    - actions/cache@v4\n" +
+		"dependencies:\n" +
+		"  actions/cache@v4:\n    ref: &tag v4\n    commit: sha1-" + sha + "\n    owner_id: 2\n    repo_id: 2\n" +
+		"  actions/checkout@v4:\n    ref: *tag\n    commit: sha1-" + sha + "\n    owner_id: 1\n    repo_id: 1\n"
+	f, err := Parse([]byte(alias))
+	require.NoError(t, err)
+	assert.Equal(t, "v4", f.Dependencies["actions/checkout@v4"].Ref.String())
+}
+
 func TestRefName_YAMLRoundTrip(t *testing.T) {
 	a := Action{Ref: mustRefName(t, "release/v1"), Commit: "sha1-x", OwnerID: 1, RepoID: 1}
 	out, err := yaml.Marshal(a)
