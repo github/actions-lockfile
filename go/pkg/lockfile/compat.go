@@ -92,6 +92,9 @@ func parseInternal(contents []byte, policy *VersionPolicy, paths []string) (File
 	// representation without changing the parsed YAML tree.
 	if f.Version == "v0.0.1" {
 		migrateV001Actions(&f)
+		if pe := rejectLegacyUnresolvedRefs(&f, paths); pe != nil {
+			return File{}, pe
+		}
 	}
 	if f.Version == "v0.0.1" || f.Version == "v0.0.2" {
 		migrateLegacyHostnames(&f)
@@ -265,7 +268,8 @@ var allowedActionKeysV002 = map[string]struct{}{
 var requiredActionKeysV002 = []string{"ref", "commit", "owner_id", "repo_id"}
 
 // migrateV001Actions walks the YAML node tree for a v0.0.1 lockfile and
-// populates Action.Ref from the tag/branch fields using BestRef.
+// populates Action.Ref so each entry satisfies the current entry-ref contract
+// against its canonical key; see migratedV001Ref.
 func migrateV001Actions(f *File) {
 	root := docMapping(f.node)
 	if root == nil {
@@ -282,34 +286,80 @@ func migrateV001Actions(f *File) {
 			continue
 		}
 
-		var tag, branch string
-		for j := 0; j+1 < len(actionNode.Content); j += 2 {
-			k := actionNode.Content[j]
-			v := actionNode.Content[j+1]
-			switch k.Value {
-			case "tag":
-				tag = v.Value
-			case "branch":
-				branch = v.Value
-			}
-		}
-
-		ref := BestRef(tag, branch)
-		if ref == "" {
-			// Fall back to extracting ref from the pin key.
-			if pin, ok := parsePinV001(pinKey.Value); ok {
-				ref = pin.Ref
-			}
-		}
-
 		key := pinKey.Value
-		if a, ok := f.Dependencies[key]; ok {
-			if a.Ref == "" {
-				a.Ref = ref
-				f.Dependencies[key] = a
+		a, ok := f.Dependencies[key]
+		if !ok || !a.Ref.IsZero() {
+			continue
+		}
+		// A ref that is not a valid tag/branch name (for example a SHA-only
+		// legacy key) stays zero; rejectLegacyUnresolvedRefs reports it for
+		// in-scope entries.
+		if n, ok := migratedV001Ref(pinKey.Value, actionNode); ok {
+			a.Ref = n
+			f.Dependencies[key] = a
+		}
+	}
+}
+
+// migratedV001Ref picks the ref for a v0.0.1 entry so that it satisfies
+// ValidateEntryRef against the canonical key. A name key is authoritative:
+// the canonical key keeps that name, so the entry ref must equal it. A commit
+// key records the tag or branch the commit was found on; the tag wins, and an
+// invalid tag falls through to the branch.
+func migratedV001Ref(pinKey string, action *yaml.Node) (RefName, bool) {
+	pin, pinOK := parsePinV001(pinKey)
+	if pinOK {
+		if n, isName := pin.Ref.Name(); isName {
+			return n, true
+		}
+	}
+	var tag, branch string
+	for j := 0; j+1 < len(action.Content); j += 2 {
+		switch action.Content[j].Value {
+		case "tag":
+			tag, _ = scalarString(action.Content[j+1])
+		case "branch":
+			branch, _ = scalarString(action.Content[j+1])
+		}
+	}
+	for _, candidate := range []string{tag, branch} {
+		if n, err := ParseRefName(candidate); err == nil {
+			return n, true
+		}
+	}
+	return RefName{}, false
+}
+
+// rejectLegacyUnresolvedRefs reports in-scope v0.0.1 entries whose migrated
+// ref is not a valid tag/branch name (e.g. a SHA-only key with no tag or
+// branch field). Such entries cannot satisfy the current entry-ref contract.
+func rejectLegacyUnresolvedRefs(f *File, paths []string) *ParseError {
+	root := docMapping(f.node)
+	if root == nil {
+		return nil
+	}
+	_, deps := mappingEntry(root, "dependencies")
+	if deps == nil || deps.Kind != yaml.MappingNode {
+		return nil
+	}
+	inScope := scopedDependencyPins(f, paths, "v0.0.1")
+	for i := 0; i+1 < len(deps.Content); i += 2 {
+		pinKey := deps.Content[i]
+		if inScope != nil {
+			if _, ok := inScope[canonicalPinForVersion(pinKey.Value, "v0.0.1")]; !ok {
+				continue
+			}
+		}
+		if a, ok := f.Dependencies[pinKey.Value]; ok && a.Ref.IsZero() {
+			return &ParseError{
+				Line:   pinKey.Line,
+				Column: pinKey.Column,
+				Msg:    fmt.Sprintf("dependency %q: %v", pinKey.Value, ErrRefNeedsRelock),
+				err:    &RefError{Input: pinKey.Value, Err: ErrRefNeedsRelock},
 			}
 		}
 	}
+	return nil
 }
 
 // parsePinV001 parses a v0.0.1 pin key: "OWNER/REPO@REF:ALGO-HEX" or the
@@ -342,14 +392,15 @@ func parsePinV001(s string) (Pin, bool) {
 		}
 	}
 
-	if !isValidRef(ref) {
+	pinRef, err := ParsePinRef(ref)
+	if err != nil {
 		return Pin{}, false
 	}
 
 	return Pin{
 		Owner: owner,
 		Repo:  repo,
-		Ref:   ref,
+		Ref:   pinRef,
 	}.Canonical(), true
 }
 
@@ -504,7 +555,7 @@ func validateKnownFieldsVersioned(f *File, paths []string, version string) *Pars
 		}
 		// These checks only apply for v0.0.2+ (owner/repo@ref pin keys).
 		if version != "v0.0.1" {
-			if pe := rejectKeyRefMismatch(pinKey, action); pe != nil {
+			if pe := rejectInvalidEntryRef(pinKey, action); pe != nil {
 				return pe
 			}
 			if pe := rejectFullSHACommitMismatch(pinKey, action); pe != nil {
